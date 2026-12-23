@@ -1,10 +1,12 @@
 mod access_point;
 mod adb;
+mod connector;
 mod discovery;
+mod hotspot;
 mod passphrase;
 mod qr;
 
-use std::{sync::mpsc, time::Duration};
+use std::{sync::mpsc, thread, time::Duration};
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -19,10 +21,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start the network and show its QR code. Ctrl+C stops it.
+    /// Start the network, show its QR code, and keep adb connected. Ctrl+C stops it.
     Up {
         #[arg(long, default_value = "local-wifi-debug")]
         ssid: String,
+        /// Share the laptop's internet with the phone (uses Windows Mobile Hotspot).
+        #[arg(long)]
+        internet: bool,
     },
     /// Show the adb ports that phones announce on the network.
     Find,
@@ -32,22 +37,49 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Up { ssid } => up(&ssid),
+        Command::Up { ssid, internet } => up(&ssid, internet),
         Command::Find => {
             for s in find()? {
                 println!("{}  {}", s.addr, s.instance);
             }
             Ok(())
         }
-        Command::Connect => {
-            for s in find()? {
-                if adb::connect(s.addr)? {
-                    println!("Connected to {}", s.addr);
-                    return Ok(());
-                }
+        Command::Connect => connect(),
+    }
+}
+
+fn connect() -> Result<()> {
+    let mut connector = connector::Connector::default();
+    for _ in 0..3 {
+        connector.step()?;
+        if !connector.connected.is_empty() {
+            for ip in &connector.connected {
+                println!("Ready: {ip}");
             }
-            bail!("No port accepted the connection. Is the phone paired?")
+            return Ok(());
         }
+    }
+    bail!("Cannot connect. Is Wireless debugging on? To pair a phone, use the up command.")
+}
+
+/// Runs until the program stops. Tries again after an error.
+fn keep_connected() {
+    if let Err(e) = discovery::wait_until_ready(Duration::from_secs(20)) {
+        eprintln!("Cannot use the network: {e:#}");
+    }
+    let mut connector = connector::Connector::default();
+    let mut last_error = String::new();
+    loop {
+        let error = connector
+            .step()
+            .err()
+            .map(|e| format!("{e:#}"))
+            .unwrap_or_default();
+        if !error.is_empty() && error != last_error {
+            eprintln!("Connection check failed: {error}");
+        }
+        last_error = error;
+        thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -59,7 +91,7 @@ fn find() -> Result<Vec<discovery::Service>> {
     Ok(found)
 }
 
-fn up(ssid: &str) -> Result<()> {
+fn up(ssid: &str, internet: bool) -> Result<()> {
     let pass = passphrase::load_or_create()?;
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
@@ -67,14 +99,26 @@ fn up(ssid: &str) -> Result<()> {
         let _ = stop.send(access_point::Event::Stop);
     })?;
 
-    let _ap = access_point::AccessPoint::start(ssid, &pass, tx)?;
+    // Only one of them can operate at a time. Each one stops when it goes out of scope.
+    let _hotspot;
+    let _access_point;
+    if internet {
+        _hotspot = hotspot::Hotspot::start(ssid, &pass, tx)?;
+    } else {
+        _access_point = access_point::AccessPoint::start(ssid, &pass, tx)?;
+    }
     println!("{}", qr::render(&qr::wifi(ssid, &pass))?);
     println!("SSID: {ssid}\nPassphrase: {pass}\nPress Ctrl+C to stop.");
 
     for event in rx {
         match event {
-            access_point::Event::Started => println!("Network started"),
-            access_point::Event::Joined(ip) => println!("Phone joined: {ip}"),
+            access_point::Event::Started => {
+                println!("Network started");
+                thread::spawn(keep_connected);
+            }
+            access_point::Event::Joined(ip) => {
+                println!("Phone joined: {ip}. Set Wireless debugging to on.")
+            }
             access_point::Event::Left => println!("Phone left"),
             access_point::Event::Failed(why) => bail!("Network failed: {why}"),
             access_point::Event::Stop => break,

@@ -7,7 +7,8 @@ Local-only Wi-Fi network from a Windows laptop for wireless Android debugging (a
 ## Use
 
 ```powershell
-cargo run -- up        # start the network and show the Wi-Fi QR code
+cargo run -- up        # start the network, show the Wi-Fi QR code, and keep adb connected
+cargo run -- up --internet   # the same, but share the laptop's internet (Windows Mobile Hotspot)
 cargo run -- connect   # find a paired phone and connect adb
 cargo run -- find      # show the adb ports that phones announce
 ```
@@ -51,5 +52,6 @@ Tested with an Intel AX201 adapter and a Samsung SM-S906B (Android 16).
 
 - `adb mdns services` did not find the phone, so the tool does its own mDNS search.
 - Android 16 set **Wireless debugging** to off when the network restarted. The user must set it to on again.
-- During the test, Android used this network as its default network, so the phone had no internet although mobile data was on. For a server on the laptop, use `adb reverse`.
+- Without `--internet`, Android can use this network as its default network, and then the phone has no internet. Use `up --internet`, or `adb reverse` for a server on the laptop.
+- With `--internet`, stop the tool with Ctrl+C. If you close the window, Windows Mobile Hotspot can stay on.
 - Ping times were high (6 to 211 ms). The cause is not known.

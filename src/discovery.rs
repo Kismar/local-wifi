@@ -3,7 +3,8 @@
 
 use std::{
     collections::BTreeMap,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -11,6 +12,7 @@ use anyhow::{Context, Result};
 use socket2::{Domain, Socket, Type};
 
 pub const CONNECT: &str = "_adb-tls-connect._tcp.local";
+pub const PAIRING: &str = "_adb-tls-pairing._tcp.local";
 
 /// Windows always gives this address to the Wi-Fi Direct access point.
 const LAPTOP: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -19,21 +21,45 @@ const MDNS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353
 const TYPE_PTR: u16 = 12;
 const TYPE_SRV: u16 = 33;
 
+pub fn is_local(ip: Ipv4Addr) -> bool {
+    ip.octets()[..3] == LAPTOP.octets()[..3]
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Service {
     pub instance: String,
     pub addr: SocketAddrV4,
 }
 
-/// Collects replies until `timeout`. A phone can announce old ports too, so try each result.
-pub fn find(service: &str, timeout: Duration) -> Result<Vec<Service>> {
+/// Windows gives the address to the adapter a short time after the network starts.
+pub fn wait_until_ready(timeout: Duration) -> Result<()> {
+    let end = Instant::now() + timeout;
+    loop {
+        match open_socket() {
+            Err(_) if Instant::now() < end => thread::sleep(Duration::from_millis(250)),
+            result => return result.map(drop),
+        }
+    }
+}
+
+/// Phones can announce ports that are already closed.
+pub fn is_open(addr: SocketAddrV4) -> bool {
+    TcpStream::connect_timeout(&addr.into(), Duration::from_secs(2)).is_ok()
+}
+
+fn open_socket() -> Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
     socket
         .bind(&SocketAddrV4::new(LAPTOP, 0).into())
         .context("The local network is not on. Start it first.")?;
     socket.set_multicast_if_v4(&LAPTOP)?;
     socket.set_read_timeout(Some(Duration::from_millis(500)))?;
-    let socket = std::net::UdpSocket::from(socket);
+    Ok(socket.into())
+}
+
+/// Collects replies until `timeout`. A phone can announce old ports too, so try each result.
+pub fn find(service: &str, timeout: Duration) -> Result<Vec<Service>> {
+    let socket = open_socket()?;
 
     let query = query(service);
     let mut found = BTreeMap::new();

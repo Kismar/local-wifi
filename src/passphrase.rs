@@ -19,7 +19,7 @@ pub fn load_or_create() -> Result<String> {
     Ok(pass)
 }
 
-fn generate() -> Result<String> {
+pub fn generate() -> Result<String> {
     let mut bytes = [0u8; 12];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("No random data: {e}"))?;
     // 32 characters divide 256 exactly, so each one has the same probability.
