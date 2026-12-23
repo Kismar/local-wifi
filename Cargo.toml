@@ -1,0 +1,16 @@
+[package]
+name = "local-wifi"
+version = "0.1.0"
+edition = "2024"
+description = "Local-only Wi-Fi network from a Windows laptop for wireless Android debugging (adb)"
+repository = "https://github.com/Kismar/local-wifi"
+publish = false
+
+[dependencies]
+anyhow = { version = "1.0.105", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = { version = "3.5.4", default-features = false }
+getrandom = { version = "0.4.4", default-features = false }
+qrcode = { version = "0.15.0", default-features = false }
+socket2 = { version = "0.6.7", default-features = false }
+windows = { version = "0.101.0", features = ["Devices_WiFiDirect", "Devices_Enumeration", "Foundation_Collections", "Security_Credentials", "Networking"] }

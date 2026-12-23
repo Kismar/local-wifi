@@ -2,7 +2,17 @@
 
 Local-only Wi-Fi network from a Windows laptop for wireless Android debugging (adb). No router, no internet sharing.
 
-**Status:** proof of concept. The plan is a command-line tool in Rust.
+**Status:** early version in Rust. The first proof of concept (C#) is in `poc`.
+
+## Use
+
+```powershell
+cargo run -- up        # start the network and show the Wi-Fi QR code
+cargo run -- connect   # find a paired phone and connect adb
+cargo run -- find      # show the adb ports that phones announce
+```
+
+The build needs Rust and the Microsoft C++ Build Tools. Set **Wireless debugging** to on after the phone joins the network.
 
 ## How it works
 
@@ -39,6 +49,7 @@ Tested with an Intel AX201 adapter and a Samsung SM-S906B (Android 16).
 
 ## Known problems
 
-- `adb mdns services` did not find the phone, so the port must be typed.
+- `adb mdns services` did not find the phone, so the tool does its own mDNS search.
+- Android 16 set **Wireless debugging** to off when the network restarted. The user must set it to on again.
 - During the test, Android used this network as its default network, so the phone had no internet although mobile data was on. For a server on the laptop, use `adb reverse`.
 - Ping times were high (6 to 211 ms). The cause is not known.
