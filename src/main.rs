@@ -11,7 +11,7 @@ use std::{net::SocketAddrV4, process, sync::mpsc, thread, time::Duration};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
-/// Local-only Wi-Fi network for wireless Android debugging.
+/// Connects adb to an Android phone through a Wi-Fi network that your laptop makes.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {

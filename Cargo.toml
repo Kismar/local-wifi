@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-description = "Local-only Wi-Fi network from a Windows laptop for wireless Android debugging (adb)"
+description = "Windows command-line tool that connects adb to an Android phone through a Wi-Fi network that your laptop makes"
 repository = "https://github.com/Kismar/local-wifi"
 publish = false
 
