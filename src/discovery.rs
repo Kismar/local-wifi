@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket},
+    sync::LazyLock,
     thread,
     time::{Duration, Instant},
 };
@@ -14,8 +15,15 @@ use socket2::{Domain, Socket, Type};
 pub const CONNECT: &str = "_adb-tls-connect._tcp.local";
 pub const PAIRING: &str = "_adb-tls-pairing._tcp.local";
 
-/// Windows always gives this address to the Wi-Fi Direct access point.
-const LAPTOP: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
+/// The laptop's address on the networks that Windows makes. An administrator can change it.
+static LAPTOP: LazyLock<Ipv4Addr> = LazyLock::new(|| {
+    windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters")
+        .and_then(|key| key.get_string("ScopeAddress"))
+        .ok()
+        .and_then(|address| address.parse().ok())
+        .unwrap_or(Ipv4Addr::new(192, 168, 137, 1)) // the Windows default
+});
 const MDNS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
 
 const TYPE_PTR: u16 = 12;
@@ -50,8 +58,8 @@ pub fn is_open(addr: SocketAddrV4) -> bool {
 fn open_socket() -> Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
     socket
-        .bind(&SocketAddrV4::new(LAPTOP, 0).into())
-        .context("The local network is not on. Start it first.")?;
+        .bind(&SocketAddrV4::new(*LAPTOP, 0).into())
+        .context("The local network is not on. Start it with: local-wifi up")?;
     socket.set_multicast_if_v4(&LAPTOP)?;
     socket.set_read_timeout(Some(Duration::from_millis(500)))?;
     Ok(socket.into())

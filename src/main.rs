@@ -6,9 +6,9 @@ mod hotspot;
 mod passphrase;
 mod qr;
 
-use std::{sync::mpsc, thread, time::Duration};
+use std::{net::SocketAddrV4, process, sync::mpsc, thread, time::Duration};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 /// Local-only Wi-Fi network for wireless Android debugging.
@@ -33,6 +33,12 @@ enum Command {
     Find,
     /// Find a paired phone and connect adb to it.
     Connect,
+    /// Show the phone screen on the laptop with scrcpy.
+    Mirror {
+        /// More scrcpy options, for example: mirror -- --video-buffer=100
+        #[arg(last = true)]
+        scrcpy_args: Vec<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -45,6 +51,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Connect => connect(),
+        Command::Mirror { scrcpy_args } => mirror(&scrcpy_args),
     }
 }
 
@@ -53,13 +60,44 @@ fn connect() -> Result<()> {
     for _ in 0..3 {
         connector.step()?;
         if !connector.connected.is_empty() {
-            for ip in &connector.connected {
-                println!("Ready: {ip}");
+            for addr in connector.connected.values() {
+                println!("Ready: {addr}");
             }
             return Ok(());
         }
     }
-    bail!("Cannot connect. Is Wireless debugging on? To pair a phone, use the up command.")
+    bail!("Cannot connect. Is Wireless debugging on? To pair a phone, use: local-wifi up")
+}
+
+/// Runs until the user closes the scrcpy window.
+fn mirror(scrcpy_args: &[String]) -> Result<()> {
+    let addr = match online_phone()? {
+        Some(addr) => addr,
+        None => {
+            connect()?;
+            online_phone()?.context("The phone disconnected")?
+        }
+    };
+    println!("Mirroring {addr}");
+    // The user's options come last, because scrcpy uses the last value of an option.
+    let status = process::Command::new("scrcpy")
+        .arg(format!("--serial={addr}"))
+        .args(["--max-size=1280", "--max-fps=60", "--video-bit-rate=4M"])
+        .args(scrcpy_args)
+        .status()
+        .context("Cannot run scrcpy. Is it in PATH? Install: winget install Genymobile.scrcpy")?;
+    if !status.success() {
+        bail!("scrcpy stopped with an error ({status})");
+    }
+    Ok(())
+}
+
+/// The first phone on the local network that adb is connected to.
+fn online_phone() -> Result<Option<SocketAddrV4>> {
+    Ok(adb::devices()?
+        .into_iter()
+        .find(|d| d.online && discovery::is_local(*d.addr.ip()))
+        .map(|d| d.addr))
 }
 
 /// Runs until the program stops. Tries again after an error.
@@ -72,6 +110,7 @@ fn keep_connected() {
     loop {
         let error = connector
             .step()
+            .and_then(|()| connector.pair_if_necessary())
             .err()
             .map(|e| format!("{e:#}"))
             .unwrap_or_default();

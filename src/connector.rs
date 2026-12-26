@@ -1,8 +1,8 @@
 //! Keeps adb connected to each phone on the local network.
 
 use std::{
-    collections::{BTreeSet, HashMap},
-    net::Ipv4Addr,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    net::{Ipv4Addr, SocketAddrV4},
     time::Duration,
 };
 
@@ -21,50 +21,56 @@ struct Pairing {
 
 #[derive(Default)]
 pub struct Connector {
-    pub connected: BTreeSet<Ipv4Addr>,
+    pub connected: BTreeMap<Ipv4Addr, SocketAddrV4>,
     failures: HashMap<Ipv4Addr, u32>,
     pairing: Option<Pairing>,
 }
 
 impl Connector {
-    /// Does one check: removes dead entries, connects new phones, and pairs if necessary.
+    /// Does one check: removes dead entries and connects new phones.
     pub fn step(&mut self) -> Result<()> {
-        let mut online = BTreeSet::new();
+        let mut online = BTreeMap::new();
         for device in adb::devices()? {
             if !discovery::is_local(*device.addr.ip()) {
                 continue;
             }
             if device.online {
-                online.insert(*device.addr.ip());
+                online.insert(*device.addr.ip(), device.addr);
             } else {
                 adb::disconnect(device.addr)?;
             }
         }
-        for ip in self.connected.difference(&online) {
-            println!("adb disconnected: {ip}");
+        for (ip, addr) in &self.connected {
+            if !online.contains_key(ip) {
+                println!("adb disconnected: {addr}");
+            }
         }
 
         let mut failed = BTreeSet::new();
         for service in discovery::find(discovery::CONNECT, SEARCH)? {
             let ip = *service.addr.ip();
             // A closed port does not mean that the phone is not paired, so do not count it.
-            if online.contains(&ip) || !discovery::is_open(service.addr) {
+            if online.contains_key(&ip) || !discovery::is_open(service.addr) {
                 continue;
             }
             if adb::connect(service.addr)? {
                 println!("adb connected: {}", service.addr);
-                online.insert(ip);
+                online.insert(ip, service.addr);
             } else {
                 failed.insert(ip);
             }
         }
-        self.failures
-            .retain(|ip, _| failed.contains(ip) && !online.contains(ip));
-        for ip in failed.difference(&online) {
-            *self.failures.entry(*ip).or_default() += 1;
+        failed.retain(|ip| !online.contains_key(ip));
+        self.failures.retain(|ip, _| failed.contains(ip));
+        for ip in failed {
+            *self.failures.entry(ip).or_default() += 1;
         }
         self.connected = online;
+        Ok(())
+    }
 
+    /// Shows a QR code and pairs, if a phone does not accept the connection again and again.
+    pub fn pair_if_necessary(&mut self) -> Result<()> {
         if self
             .failures
             .values()
