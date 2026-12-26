@@ -1,57 +1,108 @@
 # local-wifi
 
-Local-only Wi-Fi network from a Windows laptop for wireless Android debugging (adb). No router, no internet sharing.
+A Windows command-line tool that connects `adb` to an Android phone through a Wi-Fi network that your laptop makes. You do not need a router or a USB cable.
 
-**Status:** early version in Rust. The first proof of concept (C#) is in `poc`.
-
-## Use
-
-```powershell
-cargo run -- up        # start the network, show the Wi-Fi QR code, and keep adb connected
-cargo run -- up --internet   # the same, but share the laptop's internet (Windows Mobile Hotspot)
-cargo run -- connect   # find a paired phone and connect adb
-cargo run -- find      # show the adb ports that phones announce
-```
-
-The build needs Rust and the Microsoft C++ Build Tools. Set **Wireless debugging** to on after the phone joins the network.
-
-## How it works
-
-The program uses the Windows Wi-Fi Direct API in "legacy" mode. The laptop becomes a WPA2 access point that usual Wi-Fi clients can join. The laptop keeps its own Wi-Fi connection.
+- `up` starts the network, shows a QR code to join it, and keeps `adb` connected.
+- The phone and the laptop do not have to be on the same Wi-Fi network. This helps in an office or a hotel, where devices frequently cannot find each other.
+- The laptop keeps its own Wi-Fi connection.
+- An [agent skill](#use-it-with-ai-agents) lets AI agents connect to the phone.
 
 ## Requirements
 
-- Windows 10 or later, and a Wi-Fi adapter that supports `Wi-Fi Direct GO` (see `netsh wlan show wirelesscapabilities`)
-- Windows Mobile Hotspot set to off
-- Android 11 or later, with **Wireless debugging** set to on
-- `adb`
+- Windows 10 or later. The `--internet` option needs Windows 11 version 24H2 or later.
+- A Wi-Fi adapter that supports `Wi-Fi Direct GO`. To make sure, run `netsh wlan show wirelesscapabilities`.
+- Android 11 or later.
+- `adb`: `winget install Google.PlatformTools`. The tool also finds the `adb` that Android Studio installs.
+- [scrcpy](https://github.com/Genymobile/scrcpy), only for `mirror`: `winget install Genymobile.scrcpy`
 
-## Use the proof of concept
+## Install
+
+Download the `.zip` file from [Releases](https://github.com/Kismar/local-wifi/releases), extract `local-wifi.exe`, and put it in a folder that is in your `PATH`. The program has no digital signature, so Windows can show a warning when you start it.
+
+As an alternative, build it with Rust 1.88 or later and the Microsoft C++ Build Tools:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File poc\build.ps1
-poc\LocalWifi.exe [--ssid NAME] [--pass PASSPHRASE] [--seconds N]
+cargo install --git https://github.com/Kismar/local-wifi
 ```
 
-The build uses the C# compiler that is part of Windows. The program makes a random passphrase and keeps it in `%LOCALAPPDATA%\local-wifi\passphrase.txt`.
+## Quick start
 
-1. Connect the phone to the network that the program shows.
-2. If the phone is not paired, select **Pair device with pairing code** and run `adb pair IP:PAIRING_PORT`.
-3. Read the port on the main **Wireless debugging** screen. It is different from the pairing port.
-4. Run `adb connect IP:PORT`.
+1. Set Windows Mobile Hotspot to off.
+2. Run `local-wifi up`. If the phone must have internet, run `local-wifi up --internet`.
+3. Scan the QR code with the phone and join the network.
+4. On the phone, open **Settings > Developer options** and set **Wireless debugging** to on. If you do not see **Developer options**, open **About phone** and tap **Build number** seven times.
+5. The first time, the tool shows a second QR code. On the phone, open **Wireless debugging > Pair device with QR code** and scan it.
+6. Wait for `adb connected`. Then use `adb`, Android Studio or other tools as usual.
 
-## Test results
+Press Ctrl+C to stop the network.
 
-Tested with an Intel AX201 adapter and a Samsung SM-S906B (Android 16).
+## Commands
 
-- Pairing and adb commands work.
-- The phone got no ping reply from the internet through the laptop.
-- Speed: approximately 10 MB/s to the phone and 3.3 MB/s from the phone.
+| Command | Function |
+| --- | --- |
+| `local-wifi up` | Starts the network and keeps `adb` connected until you press Ctrl+C |
+| `local-wifi up --internet` | Does the same, and shares the laptop's internet with the phone (Windows Mobile Hotspot) |
+| `local-wifi up --ssid NAME` | Uses a different network name. The default is `local-wifi-debug` |
+| `local-wifi connect` | Connects `adb` to a paired phone one time, and shows its `IP:PORT` |
+| `local-wifi find` | Shows the `adb` ports that phones announce |
+| `local-wifi mirror` | Shows the phone screen on the laptop (scrcpy) |
 
-## Known problems
+While `up` operates, run the other commands in a second terminal.
 
-- `adb mdns services` did not find the phone, so the tool does its own mDNS search.
-- Android 16 set **Wireless debugging** to off when the network restarted. The user must set it to on again.
-- Without `--internet`, Android can use this network as its default network, and then the phone has no internet. Use `up --internet`, or `adb reverse` for a server on the laptop.
-- With `--internet`, stop the tool with Ctrl+C. If you close the window, Windows Mobile Hotspot can stay on.
-- Ping times were high (6 to 211 ms). The cause is not known.
+`mirror` uses `--max-size=1280 --max-fps=60 --video-bit-rate=4M`. To change these values or add scrcpy options, put them after `--`:
+
+```powershell
+local-wifi mirror -- --video-bit-rate=8M --video-buffer=100
+```
+
+## Use it with AI agents
+
+The skill in [`skills/local-wifi`](skills/local-wifi/SKILL.md) tells an agent how to connect to the phone, which steps only you can do, and how to repair a lost connection. Install `local-wifi` first.
+
+In Claude Code:
+
+```text
+/plugin marketplace add Kismar/local-wifi
+/plugin install local-wifi@local-wifi
+```
+
+For other agents that support `SKILL.md` files, copy the `skills/local-wifi` folder into the skills folder of the agent.
+
+## How it works
+
+- **`up`** uses the Windows Wi-Fi Direct API in "legacy" mode. The laptop becomes a WPA2 access point that usual Wi-Fi clients can join.
+- **`up --internet`** uses Windows Mobile Hotspot, with settings for one session only. Your saved hotspot settings do not change.
+- **Search:** `adb mdns services` did not find phones on this network, so the tool does its own mDNS search.
+- **Passphrase:** the tool makes a random passphrase and keeps it in `%LOCALAPPDATA%\local-wifi\passphrase.txt`, so the phone can remember the network. To get a new passphrase, delete this file.
+
+## Problems and solutions
+
+| Problem | Solution |
+| --- | --- |
+| `Windows Mobile Hotspot is already on` | Set it to off in the Windows settings. It can stay on if you close the window and do not press Ctrl+C. |
+| `No phone found` | Make sure that the phone is on the `local-wifi-debug` network and that **Wireless debugging** is on. Android can set it to off when the network restarts. |
+| The phone has no internet | Use `up --internet`. If the phone only needs a server on the laptop, use `adb reverse tcp:PORT tcp:PORT`. |
+| `adb` shows more than one device | Use `adb -s IP:PORT`, with the address that `local-wifi connect` shows. |
+
+Ping times can be high (6 to 211 ms in our test). The cause is not known.
+
+## Tested hardware
+
+| Wi-Fi adapter | Phone | Speed to the phone | Speed from the phone |
+| --- | --- | --- | --- |
+| Intel AX201 | Samsung SM-S906B, Android 16 | approximately 10 MB/s | approximately 3.3 MB/s |
+
+If you use different hardware, open an issue and tell us the result.
+
+## Development
+
+```powershell
+cargo test
+cargo run -- up
+```
+
+To make a release, change `version` in `Cargo.toml` and push a tag with the same version, for example `v0.1.0`. GitHub Actions then builds the program and makes a draft release.
+
+## License
+
+[MIT](LICENSE)

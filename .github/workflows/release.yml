@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # Puts the C runtime in the program, so users do not need the Visual C++ Redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      ZIP: local-wifi-x86_64-pc-windows-msvc.zip
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version in Cargo.toml
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:TAG -ne "v$version") { throw "The tag is $env:TAG, but the version is $version" }
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: Compress-Archive -Path target/release/local-wifi.exe, README.md, LICENSE -DestinationPath $env:ZIP
+      - run: gh release create $env:TAG $env:ZIP --draft --generate-notes --verify-tag
