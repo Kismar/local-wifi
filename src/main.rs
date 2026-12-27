@@ -60,8 +60,8 @@ fn connect() -> Result<()> {
     for _ in 0..3 {
         connector.step()?;
         if !connector.connected.is_empty() {
-            for addr in connector.connected.values() {
-                println!("Ready: {addr}");
+            for (ip, addr) in &connector.connected {
+                println!("Ready: {}", connector::with_name(*ip, addr));
             }
             return Ok(());
         }
@@ -130,6 +130,14 @@ fn find() -> Result<Vec<discovery::Service>> {
     Ok(found)
 }
 
+/// Windows can give a MAC address if it does not know the IP address.
+fn phone(address: &str) -> String {
+    match address.parse() {
+        Ok(ip) => connector::with_name(ip, ip),
+        Err(_) => address.to_owned(),
+    }
+}
+
 fn up(ssid: &str, internet: bool) -> Result<()> {
     let pass = passphrase::load_or_create()?;
     let (tx, rx) = mpsc::channel();
@@ -156,9 +164,12 @@ fn up(ssid: &str, internet: bool) -> Result<()> {
                 thread::spawn(keep_connected);
             }
             access_point::Event::Joined(ip) => {
-                println!("Phone joined: {ip}. Set Wireless debugging to on.")
+                println!(
+                    "Phone joined: {}. Set Wireless debugging to on.",
+                    phone(&ip)
+                )
             }
-            access_point::Event::Left => println!("Phone left"),
+            access_point::Event::Left(ip) => println!("Phone left: {}", phone(&ip)),
             access_point::Event::Failed(why) => bail!("Network failed: {why}"),
             access_point::Event::Stop => break,
         }

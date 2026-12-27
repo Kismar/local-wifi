@@ -43,7 +43,7 @@ Press Ctrl+C to stop the network.
 | `local-wifi up` | Starts the network and keeps `adb` connected until you press Ctrl+C |
 | `local-wifi up --internet` | Does the same, and shares the laptop's internet with the phone (Windows Mobile Hotspot) |
 | `local-wifi up --ssid NAME` | Uses a different network name. The default is `local-wifi-debug` |
-| `local-wifi connect` | Connects `adb` to a paired phone one time, and shows its `IP:PORT` |
+| `local-wifi connect` | Connects `adb` to a paired phone one time, and shows its `IP:PORT` and name |
 | `local-wifi find` | Shows the `adb` ports that phones announce |
 | `local-wifi mirror` | Shows the phone screen on the laptop (scrcpy) |
 

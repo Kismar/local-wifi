@@ -20,7 +20,7 @@ use windows::{
 pub enum Event {
     Started,
     Joined(String),
-    Left,
+    Left(String),
     Failed(String),
     Stop,
 }
@@ -108,21 +108,27 @@ fn accept(
     let id = request.DeviceInformation()?.Id()?;
     let device = WiFiDirectDevice::FromIdAsync(&id)?.join()?;
 
-    let (events, held, key) = (tx.clone(), clients.clone(), id.clone());
+    let ips = device
+        .GetConnectionEndpointPairs()?
+        .into_iter()
+        .map(|pair| Ok(pair.RemoteHostName()?.ToString()?.to_string_lossy()))
+        .collect::<Result<Vec<_>>>()?;
+
+    let (events, held, key, left) = (tx.clone(), clients.clone(), id.clone(), ips.clone());
     device.ConnectionStatusChanged(&TypedEventHandler::new(
         move |device: windows::core::Ref<WiFiDirectDevice>, _| {
             if device.ok()?.ConnectionStatus()? == WiFiDirectConnectionStatus::Disconnected {
                 held.lock().unwrap().remove(&key);
-                let _ = events.send(Event::Left);
+                for ip in &left {
+                    let _ = events.send(Event::Left(ip.clone()));
+                }
             }
             Ok(())
         },
     ))?;
 
-    for pair in device.GetConnectionEndpointPairs()? {
-        let _ = tx.send(Event::Joined(
-            pair.RemoteHostName()?.ToString()?.to_string_lossy(),
-        ));
+    for ip in ips {
+        let _ = tx.send(Event::Joined(ip));
     }
     clients.lock().unwrap().insert(id, device);
     Ok(())

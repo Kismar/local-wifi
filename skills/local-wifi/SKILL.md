@@ -11,7 +11,7 @@ description: Connect adb to a real Android phone over Wi-Fi from a Windows lapto
 
 1. Run `adb devices`. If a phone that suits the task shows `device`, use it and skip the other steps.
 2. Run `local-wifi connect`. It takes a few seconds and is safe to run again.
-   - Exit code 0: it prints `Ready: IP:PORT` for each phone. That is the serial number for `adb`.
+   - Exit code 0: it prints `Ready: IP:PORT (NAME)` for each phone. `IP:PORT` is the serial number for `adb`. If there is more than one phone and the task does not say which one, ask the user.
    - Exit code 1: find the message in the table below.
 3. Put the serial number in each command, because emulators or other phones can also be connected: `adb -s IP:PORT shell getprop ro.product.model`
 

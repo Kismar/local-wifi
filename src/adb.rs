@@ -1,6 +1,13 @@
 //! Calls the adb program.
 
-use std::{env, net::SocketAddrV4, path::PathBuf, process::Command, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    env,
+    net::{Ipv4Addr, SocketAddrV4},
+    path::PathBuf,
+    process::Command,
+    sync::{LazyLock, Mutex},
+};
 
 use anyhow::{Context, Result};
 
@@ -21,6 +28,9 @@ static ADB: LazyLock<PathBuf> = LazyLock::new(|| {
         .find(|file| file.is_file())
         .unwrap_or_else(|| "adb".into())
 });
+
+/// Names of phones, kept so that the tool can also show them after a phone disconnects.
+static NAMES: Mutex<BTreeMap<Ipv4Addr, String>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug, PartialEq)]
 pub struct Device {
@@ -47,12 +57,34 @@ pub fn pair(addr: SocketAddrV4, password: &str) -> Result<bool> {
     Ok(run(&["pair", &addr.to_string(), password])?.contains("Successfully paired"))
 }
 
+/// Asks a connected phone for its name and keeps it.
+pub fn read_name(addr: SocketAddrV4) -> Result<()> {
+    let command = "settings get global device_name; getprop ro.product.model";
+    if let Some(name) = parse_name(&run(&["-s", &addr.to_string(), "shell", command])?) {
+        NAMES.lock().unwrap().insert(*addr.ip(), name);
+    }
+    Ok(())
+}
+
+/// The name that `read_name` kept for this phone.
+pub fn name(ip: Ipv4Addr) -> Option<String> {
+    NAMES.lock().unwrap().get(&ip).cloned()
+}
+
 fn run(args: &[&str]) -> Result<String> {
     let out = Command::new(&*ADB)
         .args(args)
         .output()
         .context("Cannot run adb. Install it: winget install Google.PlatformTools")?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Uses the first line that has a value. Android prints "null" for a setting that is not set.
+fn parse_name(text: &str) -> Option<String> {
+    text.lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|line| line.trim().to_owned())
+        .find(|line| !line.is_empty() && line != "null")
 }
 
 fn parse_devices(text: &str) -> Vec<Device> {
@@ -84,5 +116,12 @@ mod tests {
             online,
         });
         assert_eq!(parse_devices(text), expected);
+    }
+
+    #[test]
+    fn uses_the_model_if_the_phone_has_no_name() {
+        assert_eq!(parse_name("My phone\r\nSM-1\r\n"), Some("My phone".into()));
+        assert_eq!(parse_name("null\nSM-1\n"), Some("SM-1".into()));
+        assert_eq!(parse_name("\n"), None);
     }
 }

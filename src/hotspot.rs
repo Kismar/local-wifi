@@ -131,8 +131,10 @@ fn check(
             let _ = events.send(Event::Joined(ip.clone()));
         }
     }
-    for _ in clients.keys().filter(|mac| !now.contains_key(*mac)) {
-        let _ = events.send(Event::Left);
+    for (mac, ip) in clients.iter() {
+        if !now.contains_key(mac) {
+            let _ = events.send(Event::Left(ip.clone()));
+        }
     }
     *clients = now;
     Ok(())
@@ -156,7 +158,7 @@ mod tests {
             match event {
                 Event::Started => println!("started"),
                 Event::Joined(ip) => println!("joined {ip}"),
-                Event::Left => println!("left"),
+                Event::Left(ip) => println!("left {ip}"),
                 Event::Failed(why) => panic!("{why}"),
                 Event::Stop => {}
             }

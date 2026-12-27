@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    fmt::Display,
     net::{Ipv4Addr, SocketAddrV4},
     time::Duration,
 };
@@ -13,6 +14,14 @@ use crate::{adb, discovery, passphrase, qr};
 /// One failure can be a temporary problem, so do not ask to pair immediately.
 const FAILURES_BEFORE_PAIRING: u32 = 3;
 const SEARCH: Duration = Duration::from_secs(1);
+
+/// The address with the name of the phone, if the tool knows it.
+pub fn with_name(ip: Ipv4Addr, address: impl Display) -> String {
+    match adb::name(ip) {
+        Some(name) => format!("{address} ({name})"),
+        None => address.to_string(),
+    }
+}
 
 struct Pairing {
     name: String,
@@ -42,7 +51,7 @@ impl Connector {
         }
         for (ip, addr) in &self.connected {
             if !online.contains_key(ip) {
-                println!("adb disconnected: {addr}");
+                println!("adb disconnected: {}", with_name(*ip, addr));
             }
         }
 
@@ -54,7 +63,6 @@ impl Connector {
                 continue;
             }
             if adb::connect(service.addr)? {
-                println!("adb connected: {}", service.addr);
                 online.insert(ip, service.addr);
             } else {
                 failed.insert(ip);
@@ -64,6 +72,13 @@ impl Connector {
         self.failures.retain(|ip, _| failed.contains(ip));
         for ip in failed {
             *self.failures.entry(ip).or_default() += 1;
+        }
+        for (ip, addr) in &online {
+            if self.connected.get(ip) != Some(addr) {
+                // The name is only for the messages, so continue without it after an error.
+                let _ = adb::read_name(*addr);
+                println!("adb connected: {}", with_name(*ip, addr));
+            }
         }
         self.connected = online;
         Ok(())
