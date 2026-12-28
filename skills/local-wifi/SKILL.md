@@ -5,42 +5,51 @@ description: Connect adb to a real Android phone over Wi-Fi from a Windows lapto
 
 # Connect to an Android phone with local-wifi
 
-`local-wifi` makes a Wi-Fi network on the laptop, and `adb` connects to the phone through it. The user operates the network and the phone. You connect and use `adb`.
+`local-wifi` makes a Wi-Fi network on the laptop, and `adb` connects to the phone through it. You start the network and use `adb`. The user scans the QR code and operates the phone.
 
 ## Connect
 
 1. Run `adb devices`. If a phone that suits the task shows `device`, use it and skip the other steps.
 2. Run `local-wifi connect`. It takes a few seconds and is safe to run again.
    - Exit code 0: it prints `Ready: IP:PORT (NAME)` for each phone. `IP:PORT` is the serial number for `adb`. If there is more than one phone and the task does not say which one, ask the user.
-   - Exit code 1: find the message in the table below.
+   - Exit code 1: find the message in the table below. If the phone is not connected, always show the QR code (see below).
 3. Put the serial number in each command, because emulators or other phones can also be connected: `adb -s IP:PORT shell getprop ro.product.model`
 
 | Message | What to do |
 | --- | --- |
 | `local-wifi` is not a known command | Tell the user to install it from https://github.com/Kismar/local-wifi/releases |
 | `Cannot run adb` | Ask the user before you install it: `winget install Google.PlatformTools` |
-| `The local network is not on` | Ask the user to start the network (see below) |
-| `Cannot connect` | Ask the user to make sure that the phone is on the `local-wifi-debug` network and that **Wireless debugging** is on. Android can set it to off when the network restarts. If the phone is not paired, the `up` terminal shows a QR code to scan. |
+| `The local network is not on` | Show the QR code. This also starts the network. |
+| `Cannot connect` | Show the QR code. Also ask the user to make sure that **Wireless debugging** is on. Android can set it to off when the network restarts. |
+| `unexpected argument '--window'` or `unrecognized subcommand 'stop'` | The tool is too old. Tell the user to install the latest version from the same page. |
 
-After the user replies, run `local-wifi connect` again.
+## Show the QR code
 
-## Start the network
-
-Ask the user to run this in their own terminal and to keep it open:
+Run this command. It is safe to run again:
 
 ```text
-local-wifi up
+local-wifi up --window
 ```
 
-Do not run `up` yourself. It operates until Ctrl+C, the user must scan its QR codes with the phone, and if its process is killed, Windows Mobile Hotspot can stay on.
+It opens a new terminal window on the laptop with the QR code, and then it ends. If the network is off, it starts the network. If the network is already on, it only shows the QR code again.
 
-Suggest `local-wifi up --internet` if the app needs internet. With `up` only, the phone can lose internet access while it is on this network.
+- Always use `--window`. Without it, `up` operates in your shell until someone stops it, and the user possibly cannot see the QR code.
+- Do not copy the QR code into your reply. One incorrect character makes it unusable.
+- Add `--internet` if the app needs internet. Without it, the phone can lose internet access while it is on this network. If the network is already on, run `local-wifi stop` first, because the options of a network that is on do not change.
+- If the exit code is 1, the new window shows the cause. Ask the user to read it to you.
+
+Then tell the user to scan the code in the `local-wifi` window with the phone and to join the network. The phone frequently joins without a scan if it was on this network before. When the user replies, run `local-wifi connect` again.
 
 The first time, the user must also:
 
-1. Scan the first QR code and join the network.
-2. Set **Settings > Developer options > Wireless debugging** to on.
-3. Scan the second QR code from **Wireless debugging > Pair device with QR code**.
+1. Set **Settings > Developer options > Wireless debugging** to on.
+2. Scan the second QR code from **Wireless debugging > Pair device with QR code**. This code comes some seconds later, in the window that started the network. If the user cannot find that window, run `local-wifi stop` and then `local-wifi up --window`.
+
+## Stop the network
+
+Run `local-wifi stop`. It operates from any shell and waits until the network is off. Do this when the user does not need the phone connection anymore. If you did not start the network, ask the user first.
+
+Do not kill the `local-wifi` process, because Windows Mobile Hotspot can then stay on.
 
 ## Use the connection
 

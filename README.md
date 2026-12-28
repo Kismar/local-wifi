@@ -34,15 +34,17 @@ cargo install --git https://github.com/Kismar/local-wifi
 5. The first time, the tool shows a second QR code. On the phone, open **Wireless debugging > Pair device with QR code** and scan it.
 6. Wait for `adb connected`. Then use `adb`, Android Studio or other tools as usual.
 
-Press Ctrl+C to stop the network.
+Press Ctrl+C or close the window to stop the network. You can also run `local-wifi stop` in a different terminal.
 
 ## Commands
 
 | Command | Function |
 | --- | --- |
-| `local-wifi up` | Starts the network and keeps `adb` connected until you press Ctrl+C |
+| `local-wifi up` | Starts the network and keeps `adb` connected until you stop it. If the network is already on, shows its QR code again |
 | `local-wifi up --internet` | Does the same, and shares the laptop's internet with the phone (Windows Mobile Hotspot) |
 | `local-wifi up --ssid NAME` | Uses a different network name. The default is `local-wifi-debug` |
+| `local-wifi up --window` | Opens a new terminal window for the network and its QR codes, and does not wait for it. This is useful for scripts and AI agents |
+| `local-wifi stop` | Stops the network from any terminal |
 | `local-wifi connect` | Connects `adb` to a paired phone one time, and shows its `IP:PORT` and name |
 | `local-wifi find` | Shows the `adb` ports that phones announce |
 | `local-wifi mirror` | Shows the phone screen on the laptop (scrcpy) |
@@ -57,7 +59,7 @@ local-wifi mirror -- --video-bit-rate=8M --video-buffer=100
 
 ## Use it with AI agents
 
-The skill in [`skills/local-wifi`](skills/local-wifi/SKILL.md) tells an agent how to connect to the phone, which steps only you can do, and how to repair a lost connection. Install `local-wifi` first.
+The skill in [`skills/local-wifi`](skills/local-wifi/SKILL.md) tells an agent how to start the network, show you the QR code, connect to the phone, and repair a lost connection. You scan the code and operate the phone. Install `local-wifi` first.
 
 In Claude Code:
 
@@ -72,6 +74,7 @@ For other agents that support `SKILL.md` files, copy the `skills/local-wifi` fol
 
 - **`up`** uses the Windows Wi-Fi Direct API in "legacy" mode. The laptop becomes a WPA2 access point that usual Wi-Fi clients can join.
 - **`up --internet`** uses Windows Mobile Hotspot, with settings for one session only. Your saved hotspot settings do not change.
+- **One network at a time:** `up` holds a named Windows event while it operates. A second `up` finds this event, and `stop` uses it to tell the first one to stop.
 - **Search:** `adb mdns services` did not find phones on this network, so the tool does its own mDNS search.
 - **Passphrase:** the tool makes a random passphrase and keeps it in `%LOCALAPPDATA%\local-wifi\passphrase.txt`, so the phone can remember the network. To get a new passphrase, delete this file.
 
@@ -79,7 +82,7 @@ For other agents that support `SKILL.md` files, copy the `skills/local-wifi` fol
 
 | Problem | Solution |
 | --- | --- |
-| `Windows Mobile Hotspot is already on` | Set it to off in the Windows settings. It can stay on if you close the window and do not press Ctrl+C. |
+| `Windows Mobile Hotspot is already on` | Set it to off in the Windows settings. It can stay on if the `local-wifi` process is killed. To prevent this, use `local-wifi stop`. |
 | `No phone found` | Make sure that the phone is on the `local-wifi-debug` network and that **Wireless debugging** is on. Android can set it to off when the network restarts. |
 | The phone has no internet | Use `up --internet`. If the phone only needs a server on the laptop, use `adb reverse tcp:PORT tcp:PORT`. |
 | `adb` shows more than one device | Use `adb -s IP:PORT`, with the address that `local-wifi connect` shows. |

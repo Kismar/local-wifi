@@ -3,13 +3,18 @@ mod adb;
 mod connector;
 mod discovery;
 mod hotspot;
+mod instance;
 mod passphrase;
 mod qr;
+mod window;
 
-use std::{net::SocketAddrV4, process, sync::mpsc, thread, time::Duration};
+use std::{io, net::SocketAddrV4, process, sync::mpsc, thread, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+
+/// Time for the network to start or to stop.
+const NETWORK_CHANGE: Duration = Duration::from_secs(30);
 
 /// Connects adb to an Android phone through a Wi-Fi network that your laptop makes.
 #[derive(Parser)]
@@ -22,13 +27,23 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Start the network, show its QR code, and keep adb connected. Ctrl+C stops it.
+    ///
+    /// If the network is already on, this only shows its QR code again.
     Up {
         #[arg(long, default_value = "local-wifi-debug")]
         ssid: String,
         /// Share the laptop's internet with the phone (uses Windows Mobile Hotspot).
         #[arg(long)]
         internet: bool,
+        /// Open a new terminal window for the network and its QR codes, and do not wait for it.
+        #[arg(long)]
+        window: bool,
+        /// This process is in the window that `--window` opened.
+        #[arg(long, hide = true)]
+        in_window: bool,
     },
+    /// Stop the network that `up` started, also if it operates in a different terminal.
+    Stop,
     /// Show the adb ports that phones announce on the network.
     Find,
     /// Find a paired phone and connect adb to it.
@@ -43,7 +58,35 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Up { ssid, internet } => up(&ssid, internet),
+        Command::Up {
+            ssid,
+            internet,
+            in_window: true,
+            ..
+        } => {
+            if let Err(e) = up(&ssid, internet, true) {
+                // The window closes when the process ends, so let the user read the error.
+                eprintln!("Error: {e:?}\nPress Enter to close this window.");
+                let _ = io::stdin().read_line(&mut String::new());
+                process::exit(1);
+            }
+            Ok(())
+        }
+        Command::Up { window: true, .. } => {
+            window::open()?;
+            instance::network(NETWORK_CHANGE).context("Look at the new window for the cause")?;
+            println!("The network is on. The new window shows the QR code.");
+            Ok(())
+        }
+        Command::Up { ssid, internet, .. } => up(&ssid, internet, false),
+        Command::Stop => {
+            if instance::stop(NETWORK_CHANGE)? {
+                println!("Network stopped");
+            } else {
+                println!("The network is not on");
+            }
+            Ok(())
+        }
         Command::Find => {
             for s in find()? {
                 println!("{}  {}", s.addr, s.instance);
@@ -56,6 +99,10 @@ fn main() -> Result<()> {
 }
 
 fn connect() -> Result<()> {
+    // The laptop gets its address some seconds after the network starts.
+    if instance::is_running()? {
+        discovery::wait_until_ready(NETWORK_CHANGE)?;
+    }
     let mut connector = connector::Connector::default();
     for _ in 0..3 {
         connector.step()?;
@@ -138,11 +185,37 @@ fn phone(address: &str) -> String {
     }
 }
 
-fn up(ssid: &str, internet: bool) -> Result<()> {
+fn show_network(ssid: &str, pass: &str) -> Result<()> {
+    println!("{}", qr::render(&qr::wifi(ssid, pass))?);
+    println!("SSID: {ssid}\nPassphrase: {pass}");
+    Ok(())
+}
+
+/// Shows the QR code of the network that a different process started.
+fn show_running(in_window: bool) -> Result<()> {
+    let (ssid, pass) = instance::network(NETWORK_CHANGE)?;
+    show_network(&ssid, &pass)?;
+    println!(
+        "The network is already on. To start it with other options, first run: local-wifi stop"
+    );
+    if in_window {
+        println!("You can close this window after the scan.");
+        while instance::is_running()? {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    Ok(())
+}
+
+fn up(ssid: &str, internet: bool, in_window: bool) -> Result<()> {
+    // The network stops before this goes out of scope, so `stop` can wait for it.
+    let Some(instance) = instance::Instance::claim()? else {
+        return show_running(in_window);
+    };
     let pass = passphrase::load_or_create()?;
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
-    ctrlc::set_handler(move || {
+    instance.on_stop(move || {
         let _ = stop.send(access_point::Event::Stop);
     })?;
 
@@ -154,13 +227,14 @@ fn up(ssid: &str, internet: bool) -> Result<()> {
     } else {
         _access_point = access_point::AccessPoint::start(ssid, &pass, tx)?;
     }
-    println!("{}", qr::render(&qr::wifi(ssid, &pass))?);
-    println!("SSID: {ssid}\nPassphrase: {pass}\nPress Ctrl+C to stop.");
+    show_network(ssid, &pass)?;
+    println!("Press Ctrl+C to stop.");
 
     for event in rx {
         match event {
             access_point::Event::Started => {
                 println!("Network started");
+                instance.publish(ssid, &pass)?;
                 thread::spawn(keep_connected);
             }
             access_point::Event::Joined(ip) => {
