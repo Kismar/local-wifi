@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Result;
 
-use crate::{adb, discovery, passphrase, qr};
+use crate::{adb, disconnected, discovery, passphrase, qr};
 
 /// One failure can be a temporary problem, so do not ask to pair immediately.
 const FAILURES_BEFORE_PAIRING: u32 = 3;
@@ -21,6 +21,13 @@ pub fn with_name(ip: Ipv4Addr, address: impl Display) -> String {
         Some(name) => format!("{address} ({name})"),
         None => address.to_string(),
     }
+}
+
+/// Finds out if the user means this phone. The text is a name, an IP address or IP:PORT.
+/// The port is not important, because it changes each time Wireless debugging starts.
+pub fn is_phone(text: &str, ip: Ipv4Addr, name: &str) -> bool {
+    let address = text.split_once(':').map_or(text, |(ip, _)| ip);
+    address.parse() == Ok(ip) || (!name.is_empty() && text.to_lowercase() == name.to_lowercase())
 }
 
 struct Pairing {
@@ -37,13 +44,15 @@ pub struct Connector {
 
 impl Connector {
     /// Does one check: removes dead entries and connects new phones.
+    /// Phones that the user disconnected stay disconnected.
     pub fn step(&mut self) -> Result<()> {
         let mut online = BTreeMap::new();
+        let disconnected = disconnected::load()?;
         for device in adb::devices()? {
             if !discovery::is_local(*device.addr.ip()) {
                 continue;
             }
-            if device.online {
+            if device.online && !disconnected.contains_key(device.addr.ip()) {
                 online.insert(*device.addr.ip(), device.addr);
             } else {
                 adb::disconnect(device.addr)?;
@@ -56,8 +65,14 @@ impl Connector {
         }
 
         let mut failed = BTreeSet::new();
-        for service in discovery::find(discovery::CONNECT, SEARCH)? {
+        let services = discovery::find(discovery::CONNECT, SEARCH)?;
+        // The user can disconnect a phone during the search, so read the list again.
+        let disconnected = disconnected::load()?;
+        for service in services {
             let ip = *service.addr.ip();
+            if disconnected.contains_key(&ip) {
+                continue;
+            }
             // A closed port does not mean that the phone is not paired, so do not count it.
             if online.contains_key(&ip) || !discovery::is_open(service.addr) {
                 continue;
@@ -129,5 +144,22 @@ impl Connector {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_phone_by_name_or_address() {
+        let ip = Ipv4Addr::new(192, 168, 137, 20);
+        for text in ["my PHONE", "192.168.137.20", "192.168.137.20:40001"] {
+            assert!(is_phone(text, ip, "My phone"), "{text}");
+        }
+        for text in ["", "phone", "192.168.137.2", "192.168.137.21:40001"] {
+            assert!(!is_phone(text, ip, "My phone"), "{text}");
+        }
+        assert!(!is_phone("", ip, ""));
     }
 }

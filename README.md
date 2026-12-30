@@ -45,11 +45,15 @@ Press Ctrl+C or close the window to stop the network. You can also run `local-wi
 | `local-wifi up --ssid NAME` | Uses a different network name. The default is `local-wifi-debug` |
 | `local-wifi up --window` | Opens a new terminal window for the network and its QR codes, and does not wait for it. This is useful for scripts and AI agents |
 | `local-wifi stop` | Stops the network from any terminal |
-| `local-wifi connect` | Connects `adb` to a paired phone one time, and shows its `IP:PORT` and name |
+| `local-wifi connect [PHONE]` | Connects `adb` to all paired phones or to one phone, and shows the `IP:PORT` and name |
+| `local-wifi disconnect [PHONE]` | Disconnects `adb` from a phone. `up` does not connect it again until you use `connect` or start the network again |
+| `local-wifi devices` | Shows the phones that are connected and the phones that you disconnected |
 | `local-wifi find` | Shows the `adb` ports that phones announce |
-| `local-wifi mirror` | Shows the phone screen on the laptop (scrcpy) |
+| `local-wifi mirror [PHONE]` | Shows the phone screen on the laptop (scrcpy) |
 
 While `up` operates, run the other commands in a second terminal.
+
+`PHONE` is the name, the IP address or the `IP:PORT` of a phone, for example `local-wifi disconnect "My phone"`. If only one phone is connected, you do not have to give it.
 
 `mirror` uses `--max-size=1280 --max-fps=60 --video-bit-rate=4M`. To change these values or add scrcpy options, put them after `--`:
 
@@ -59,7 +63,7 @@ local-wifi mirror -- --video-bit-rate=8M --video-buffer=100
 
 ## Use it with AI agents
 
-The skill in [`skills/local-wifi`](skills/local-wifi/SKILL.md) tells an agent how to start the network, show you the QR code, connect to the phone, and repair a lost connection. You scan the code and operate the phone. Install `local-wifi` first.
+The skill in [`skills/local-wifi`](skills/local-wifi/SKILL.md) tells an agent how to start the network, show you the QR code, connect to the phone, show its screen, disconnect it, and repair a lost connection. The agent always uses this network, unless you ask for a different device. You scan the code and operate the phone. Install `local-wifi` first.
 
 In Claude Code:
 
@@ -76,6 +80,7 @@ For other agents that support `SKILL.md` files, copy the `skills/local-wifi` fol
 - **`up --internet`** uses Windows Mobile Hotspot, with settings for one session only. Your saved hotspot settings do not change.
 - **One network at a time:** `up` holds a named Windows event while it operates. A second `up` finds this event, and `stop` uses it to tell the first one to stop.
 - **Search:** `adb mdns services` did not find phones on this network, so the tool does its own mDNS search.
+- **Disconnected phones:** `disconnect` writes the phone to `%LOCALAPPDATA%\local-wifi\disconnected.txt`. `up` reads this file before it connects a phone, and clears it when it starts.
 - **Passphrase:** the tool makes a random passphrase and keeps it in `%LOCALAPPDATA%\local-wifi\passphrase.txt`, so the phone can remember the network. To get a new passphrase, delete this file.
 
 ## Problems and solutions

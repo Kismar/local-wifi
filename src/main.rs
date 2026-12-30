@@ -1,6 +1,7 @@
 mod access_point;
 mod adb;
 mod connector;
+mod disconnected;
 mod discovery;
 mod hotspot;
 mod instance;
@@ -8,7 +9,15 @@ mod passphrase;
 mod qr;
 mod window;
 
-use std::{io, net::SocketAddrV4, process, sync::mpsc, thread, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    net::{Ipv4Addr, SocketAddrV4},
+    process,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -46,10 +55,22 @@ enum Command {
     Stop,
     /// Show the adb ports that phones announce on the network.
     Find,
-    /// Find a paired phone and connect adb to it.
-    Connect,
+    /// Find the paired phones and connect adb to them.
+    Connect {
+        /// Connect only this phone: its name, IP address or IP:PORT.
+        phone: Option<String>,
+    },
+    /// Disconnect adb from a phone, until you use `connect` or start the network again.
+    Disconnect {
+        /// The name, IP address or IP:PORT. Not necessary if only one phone is connected.
+        phone: Option<String>,
+    },
+    /// Show the phones that are connected and the phones that you disconnected.
+    Devices,
     /// Show the phone screen on the laptop with scrcpy.
     Mirror {
+        /// The name, IP address or IP:PORT. Without it, the command uses the first phone.
+        phone: Option<String>,
         /// More scrcpy options, for example: mirror -- --video-buffer=100
         #[arg(last = true)]
         scrcpy_args: Vec<String>,
@@ -93,36 +114,91 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Connect => connect(),
-        Command::Mirror { scrcpy_args } => mirror(&scrcpy_args),
+        Command::Connect { phone } => connect(phone.as_deref()),
+        Command::Disconnect { phone } => disconnect(phone.as_deref()),
+        Command::Devices => devices(),
+        Command::Mirror { phone, scrcpy_args } => mirror(phone.as_deref(), &scrcpy_args),
     }
 }
 
-fn connect() -> Result<()> {
+/// Connects one phone, or all phones if `wanted` is None.
+fn connect(wanted: Option<&str>) -> Result<()> {
     // The laptop gets its address some seconds after the network starts.
     if instance::is_running()? {
         discovery::wait_until_ready(NETWORK_CHANGE)?;
     }
+    // The user wants these phones again, so `up` can also connect them.
+    let mut disconnected = disconnected::load()?;
+    disconnected.retain(|ip, name| !is_wanted(wanted, *ip, name));
+    disconnected::save(&disconnected)?;
+
     let mut connector = connector::Connector::default();
     for _ in 0..3 {
         connector.step()?;
-        if !connector.connected.is_empty() {
-            for (ip, addr) in &connector.connected {
-                println!("Ready: {}", connector::with_name(*ip, addr));
+        let mut ready = connector.connected.clone();
+        ready.retain(|ip, _| is_wanted(wanted, *ip, &adb::name(*ip).unwrap_or_default()));
+        if !ready.is_empty() {
+            for (ip, addr) in ready {
+                println!("Ready: {}", connector::with_name(ip, addr));
             }
             return Ok(());
         }
     }
-    bail!("Cannot connect. Is Wireless debugging on? To pair a phone, use: local-wifi up")
+    let phone = wanted.map(|w| format!(" to {w}")).unwrap_or_default();
+    bail!("Cannot connect{phone}. Is Wireless debugging on? To pair a phone, use: local-wifi up")
+}
+
+fn disconnect(wanted: Option<&str>) -> Result<()> {
+    let mut phones = online_phones(wanted)?;
+    if phones.len() > 1 {
+        let list: String = phones
+            .iter()
+            .map(|(ip, addr)| format!("\n{}", connector::with_name(*ip, addr)))
+            .collect();
+        bail!("More than one phone is connected. Give the IP address of one phone:{list}");
+    }
+    let (ip, addr) = phones
+        .pop_first()
+        .context("This phone is not connected. To see the phones, use: local-wifi devices")?;
+
+    // Do this first, because `up` can connect the phone again immediately.
+    let mut disconnected = disconnected::load()?;
+    disconnected.insert(ip, adb::name(ip).unwrap_or_default());
+    disconnected::save(&disconnected)?;
+    adb::disconnect(addr)?;
+    println!("Disconnected: {}", connector::with_name(ip, addr));
+    Ok(())
+}
+
+fn devices() -> Result<()> {
+    let connected = online_phones(None)?;
+    let mut disconnected = disconnected::load()?;
+    disconnected.retain(|ip, _| !connected.contains_key(ip));
+    if connected.is_empty() && disconnected.is_empty() {
+        bail!("No phone is connected. To connect, use: local-wifi connect");
+    }
+    for (ip, addr) in connected {
+        println!("Connected: {}", connector::with_name(ip, addr));
+    }
+    for (ip, name) in disconnected {
+        if name.is_empty() {
+            println!("Disconnected: {ip}");
+        } else {
+            println!("Disconnected: {ip} ({name})");
+        }
+    }
+    Ok(())
 }
 
 /// Runs until the user closes the scrcpy window.
-fn mirror(scrcpy_args: &[String]) -> Result<()> {
-    let addr = match online_phone()? {
-        Some(addr) => addr,
+fn mirror(wanted: Option<&str>, scrcpy_args: &[String]) -> Result<()> {
+    let (_, addr) = match online_phones(wanted)?.pop_first() {
+        Some(phone) => phone,
         None => {
-            connect()?;
-            online_phone()?.context("The phone disconnected")?
+            connect(wanted)?;
+            online_phones(wanted)?
+                .pop_first()
+                .context("The phone disconnected")?
         }
     };
     println!("Mirroring {addr}");
@@ -139,12 +215,26 @@ fn mirror(scrcpy_args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The first phone on the local network that adb is connected to.
-fn online_phone() -> Result<Option<SocketAddrV4>> {
-    Ok(adb::devices()?
-        .into_iter()
-        .find(|d| d.online && discovery::is_local(*d.addr.ip()))
-        .map(|d| d.addr))
+/// The phones on the local network that adb is connected to.
+fn online_phones(wanted: Option<&str>) -> Result<BTreeMap<Ipv4Addr, SocketAddrV4>> {
+    let mut phones = BTreeMap::new();
+    for device in adb::devices()? {
+        let ip = *device.addr.ip();
+        if !device.online || !discovery::is_local(ip) {
+            continue;
+        }
+        // The user can still give an address, so continue without the name after an error.
+        let _ = adb::read_name(device.addr);
+        if is_wanted(wanted, ip, &adb::name(ip).unwrap_or_default()) {
+            phones.insert(ip, device.addr);
+        }
+    }
+    Ok(phones)
+}
+
+/// Without a `wanted` phone, the user wants all phones.
+fn is_wanted(wanted: Option<&str>, ip: Ipv4Addr, name: &str) -> bool {
+    wanted.is_none_or(|text| connector::is_phone(text, ip, name))
 }
 
 /// Runs until the program stops. Tries again after an error.
@@ -212,6 +302,7 @@ fn up(ssid: &str, internet: bool, in_window: bool) -> Result<()> {
     let Some(instance) = instance::Instance::claim()? else {
         return show_running(in_window);
     };
+    disconnected::save(&disconnected::Phones::new())?;
     let pass = passphrase::load_or_create()?;
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
